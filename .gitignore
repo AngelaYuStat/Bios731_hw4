@@ -1,0 +1,26 @@
+# PDFs
+*.pdf
+
+# LaTeX source and build artifacts
+*.tex
+*.aux
+*.log
+*.out
+*.toc
+
+# R Markdown rendered output
+*.html
+
+# R simulation results and data
+*.rds
+results/
+
+# R cache
+R/cache/
+
+# RStudio
+.Rproj.user/
+.Rhistory
+
+# Jupyter checkpoints
+.ipynb_checkpoints/

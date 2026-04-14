@@ -1,0 +1,449 @@
+---
+title: "Homework 4: Problem 1-3"
+author: "Angela Yu"
+date: "`r Sys.Date()`"
+output:
+  pdf_document:
+    toc: true
+  html_document:
+    toc: true
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.align = "center", fig.width = 7, fig.height = 4)
+here::i_am("HW4_Problem3.Rmd")
+library(tidyverse)
+library(coda)
+library(patchwork)
+set.seed(731)
+```
+
+# Problem 1: Gibbs Sampler — Derivations and Implementation
+
+## Model Setup
+
+We consider a Bayesian $K$-component Gaussian mixture model.
+Each observation $y_i$ is assigned to one of $K$ clusters via the latent
+indicator $c_i \in \{1,\dots,K\}$. We denote $c_i^T {\mu}=\mu_{c_i}$.
+
+$$
+\mu_k \stackrel{\text{iid}}{\sim} \mathcal{N}(0,\,\sigma^2), \quad k=1,\dots,K
+$$
+$$
+c_i \stackrel{\text{iid}}{\sim} \text{Categorical}\!\left(\tfrac{1}{K},\dots,\tfrac{1}{K}\right), \quad i=1,\dots,n
+$$
+$$
+y_i \mid c_i,\,{\mu} \sim \mathcal{N}(\mu_{c_i},\,1)
+$$
+
+The joint posterior of interest is $p(\mathbf{\mu},\mathbf{c}|\mathbf{y})$
+
+## FDerivation of $p(c_i \mid y_i, \mathbf{\mu})$
+
+Because:
+
+$$
+p(c_i = k \mid y_i,\boldsymbol{\mu})
+  \;\propto\; p(y_i \mid c_i = k,\,\boldsymbol{\mu})\cdot p(c_i = k)
+$$
+
+We then have:
+
+$$
+p(c_i = k \mid y_i,\boldsymbol{\mu})
+  \;\propto\; \frac{1}{K}\cdot\frac{1}{\sqrt{2\pi}}
+    \exp\!\left(-\frac{(y_i-\mu_k)^2}{2}\right)
+  \;\propto\; \exp\!\left(-\frac{(y_i-\mu_k)^2}{2}\right)
+$$
+
+Normalising over all $k$:
+
+$$
+\boxed{
+  p(c_i = k \mid y_i,\boldsymbol{\mu})
+  = \frac{\exp\!\left(-\dfrac{(y_i-\mu_k)^2}{2}\right)}
+         {\displaystyle\sum_{j=1}^{K}\exp\!\left(-\dfrac{(y_i-\mu_j)^2}{2}\right)}
+}
+$$
+
+Hence $c_i \mid y_i,\mathbf{\mu} \sim \text{Categorical}(\mathbf{r}_i)$ where
+$r_{ik} \propto \exp(-(y_i-\mu_k)^2/2)$.
+
+## Derivation of $p(\mu_k \mid \mathbf{y}, \mathbf{c})$
+
+Define:
+$$
+n_k = \sum_{i=1}^n \mathbf{1}(c_i = k), \qquad
+\bar{y}_k = \frac{1}{n_k}\sum_{i:\,c_i=k} y_i
+$$
+
+We have:
+
+$$
+p(\mu_k \mid \mathbf{y},\mathbf{c})
+  \;\propto\; p(\mu_k)\prod_{i:\,c_i=k} p(y_i \mid \mu_k)
+  \;\propto\;
+  \exp\!\left(-\frac{\mu_k^2}{2\sigma^2}\right)
+  \prod_{i:\,c_i=k}
+  \exp\!\left(-\frac{(y_i-\mu_k)^2}{2}\right)
+$$
+
+To simplify the derivation, we Ttake the log:
+
+$$
+\log p(\mu_k \mid \mathbf{y},\mathbf{c})
+  \propto
+  -\frac{\mu_k^2}{2\sigma^2}
+  - \frac{1}{2}\sum_{i:\,c_i=k}(y_i - \mu_k)^2
+$$
+
+By $(y_i-\mu_k)^2 = y_i^2 - 2y_i\mu_k + \mu_k^2$:
+
+$$
+= -\frac{\mu_k^2}{2\sigma^2}
+  - \frac{n_k\mu_k^2}{2}
+  + n_k\bar{y}_k\mu_k + \text{const}
+$$
+
+$$
+= -\frac{\mu_k^2}{2}{\left(\frac{1}{\sigma^2}+n_k\right)}
+  + \mu_k\cdot n_k\bar{y}_k + \text{const}
+$$
+
+We further have:
+
+$$
+\tau_k^2 = \left(\frac{1}{\sigma^2}+n_k\right)^{-1},
+\qquad
+\mu_k^* = \tau_k^2\cdot n_k\bar{y}_k
+$$
+
+$$
+p(\mu_k \mid \mathbf{y},\mathbf{c}) = \mathcal{N}\!\left(\mu_k^*,\;\tau_k^2\right)
+$$
+
+## Gibbs Sampler Algorithm
+
+The procedure of the Gibbs Sampler is as follows:
+
+Initialize $\boldsymbol{\mu}^{(0)}$ (e.g., quantiles of $\mathbf{y}$) and $\mathbf{c}^{(0)}$ (e.g., random uniform assignment).
+
+For $t = 1, 2, \ldots, T$:
+
+**Step 1.** For $i = 1, \dots, n$: draw
+$$c_i^{(t)} \sim \text{Categorical}(\mathbf{r}_i^{(t)}), \qquad r_{ik}^{(t)} = \frac{\exp\!\left(-\dfrac{(y_i - \mu_k^{(t-1)})^2}{2}\right)}{\displaystyle\sum_{j=1}^K \exp\!\left(-\dfrac{(y_i - \mu_j^{(t-1)})^2}{2}\right)}$$
+
+**Step 2.** For $k = 1, \dots, K$: compute from $\mathbf{c}^{(t)}$
+$$n_k^{(t)} = \sum_{i=1}^n \mathbf{1}(c_i^{(t)} = k), \qquad \bar{y}_k^{(t)} = \frac{1}{n_k^{(t)}} \sum_{i:\, c_i^{(t)}=k} y_i$$
+then sample from 
+$$\mu_k^{(t)} \sim \mathcal{N}\!\left(\mu_k^{*\,(t)},\; \tau_k^{2\,(t)}\right)$$
+where
+$$\tau_k^{2\,(t)} = \left(\frac{1}{\sigma^2} + n_k^{(t)}\right)^{-1}, \qquad \mu_k^{*\,(t)} = \tau_k^{2\,(t)} \cdot n_k^{(t)} \bar{y}_k^{(t)}$$
+If $n_k^{(t)} = 0$, sample from the prior $\mathcal{N}(0, \sigma^2)$ instead.
+
+**Output:** Discard the first $B$ draws (burn-in); return
+$$\left\{\boldsymbol{\mu}^{(B+1)}, \dots, \boldsymbol{\mu}^{(T)}\right\}$$
+
+## R Implementation
+
+```{r gibbs-function}
+source(here::here("R/gibbs_mixture.R"))
+```
+
+---
+
+# Problem 2: Variational Inference — Derivations and CAVI
+
+## Mean-Field Approximation
+
+By mean-field assumption, we have:
+
+$$
+q(\boldsymbol{\mu},\mathbf{c})
+  = \prod_{k=1}^K q(\mu_k)\;\prod_{i=1}^n q(c_i)
+$$
+
+## Evidence Lower Bound (ELBO)
+
+For any $q$ in the mean-field family:
+
+$$
+\text{ELBO}(q)
+  = \mathbb{E}_q[\log p(\boldsymbol{\mu},\mathbf{c},\mathbf{y})]
+  - \mathbb{E}_q[\log q(\boldsymbol{\mu},\mathbf{c})]
+$$
+
+Maximising the ELBO is equivalent to minimising $\text{KL}(q\;\|\;p)$.
+
+## CAVI Update for $q(c_i)$
+
+The CAVI update rule states:
+
+$$
+\log q^*(c_i)
+  \propto \mathbb{E}_{-c_i}\!\left[\log p(\boldsymbol{\mu},\mathbf{c},\mathbf{y})\right]
+$$
+
+The only terms in $\log p(\boldsymbol{\mu},\mathbf{c},\mathbf{y})$ that involve $c_i$ are:
+
+$$
+\log p(c_i) + \log p(y_i \mid c_i,\boldsymbol{\mu})
+  = -\log K + \sum_{k=1}^K \mathbf{1}(c_i=k)\left(-\frac{(y_i-\mu_k)^2}{2}-\frac{\log 2\pi}{2}\right)
+$$
+
+Taking the expectation over $q(\boldsymbol{\mu})$ (the $-\log K$ drops as a constant in $c_i$):
+
+$$
+\log q^*(c_i = k)
+  \propto \mathbb{E}_q\!\left[-\frac{(y_i-\mu_k)^2}{2}\right]
+  = -\frac{1}{2}\left[(y_i-m_k)^2 + s_k^2\right]
+$$
+
+where $m_k = \mathbb{E}_q[\mu_k]$ and $s_k^2 = \text{Var}_q(\mu_k)$.
+
+Exponentiate and normalise over $k$:
+
+$$
+  \phi_{ik}
+  \;:=\; q(c_i=k)
+  \;=\; \frac{\exp\!\left(-\dfrac{(y_i-m_k)^2+s_k^2}{2}\right)}
+             {\displaystyle\sum_{j=1}^K \exp\!\left(-\dfrac{(y_i-m_j)^2+s_j^2}{2}\right)}
+
+$$
+
+Hence $q^*(c_i) = \text{Categorical}(\boldsymbol{\phi}_i)$.
+
+## CAVI Update for $q(\mu_k)$
+
+$$
+\log q^*(\mu_k)
+  \propto \mathbb{E}_{-\mu_k, \mathbf{c}}\!\left[\log p(\boldsymbol{\mu},\mathbf{c},\mathbf{y})\right]
+$$
+
+Terms involving $\mu_k$:
+
+$$
+\log p(\mu_k) + \sum_{i=1}^n \mathbb{E}_{c_i}\!\left[\mathbf{1}(c_i=k)\log p(y_i\mid\mu_k)\right]
+  = -\frac{\mu_k^2}{2\sigma^2}
+    + \sum_{i=1}^n \phi_{ik}\left(-\frac{(y_i-\mu_k)^2}{2}\right)
+$$
+
+We further have
+
+$$
+= -\frac{\mu_k^2}{2\sigma^2}
+  - \frac{\mu_k^2}{2}\sum_i\phi_{ik}
+  + \mu_k\sum_i\phi_{ik}y_i + \text{const}
+$$
+
+$$
+= -\frac{\mu_k^2}{2}{\left(\frac{1}{\sigma^2}+\sum_i\phi_{ik}\right)}
+  + \mu_k{\sum_i\phi_{ik}y_i} + \text{const}
+$$
+
+We can see that $q^*(\mu_k)$ is Gaussian:
+
+$$
+  s_k^2
+  = \left(\frac{1}{\sigma^2} + \sum_{i=1}^n \phi_{ik}\right)^{-1},
+  \qquad
+  m_k = s_k^2 \sum_{i=1}^n \phi_{ik}\, y_i
+$$
+
+Hence $q^*(\mu_k) = \mathcal{N}(m_k, s_k^2)$.
+
+## ELBO Formula for Convergence Monitoring
+
+Expanding all four terms:
+
+$$
+\text{ELBO}
+= \underbrace{\sum_{k=1}^K\left[-\tfrac{1}{2}\log(2\pi\sigma^2) - \tfrac{m_k^2+s_k^2}{2\sigma^2}\right]}_{\mathbb{E}_q[\log p(\boldsymbol{\mu})]}
+- n\log K
++ \underbrace{\sum_{i=1}^n\sum_{k=1}^K \phi_{ik}\!\left[-\tfrac{1}{2}\log(2\pi) - \tfrac{(y_i-m_k)^2+s_k^2}{2}\right]}_{\mathbb{E}_q[\log p(\mathbf{y}\mid\mathbf{c},\boldsymbol{\mu})]}
+$$
+
+$$
++ \underbrace{\sum_{k=1}^K\!\left[\tfrac{1}{2}\log(2\pi e\, s_k^2)\right]}_{\text{entropy of }q(\boldsymbol{\mu})}
++ \underbrace{\left(-\sum_{i=1}^n\sum_{k=1}^K \phi_{ik}\log\phi_{ik}\right)}_{\text{entropy of }q(\mathbf{c})}
+$$
+
+## R Implementation
+
+```{r cavi-function}
+source(here::here("R/cavi_mixture.R"))
+```
+
+---
+
+# Problem 3: Fit to the Old Faithful Waiting Times
+
+```{r faithful-data}
+data("faithful")
+y <- faithful$waiting
+cat("n =", length(y), "\n")
+cat("mean =", round(mean(y), 2), "  sd =", round(sd(y), 2), "\n")
+```
+
+```{r faithful-eda, fig.cap="Old Faithful waiting times — bimodal distribution suggests K=2."}
+ggplot(data.frame(waiting = y), aes(x = waiting)) +
+  geom_histogram(bins = 30, fill = "steelblue", colour = "white") +
+  labs(x = "Waiting time (min)", y = "Count",
+       title = "Old Faithful waiting times") +
+  theme_bw()
+```
+
+## Fit Gibbs Sampler (K = 2)
+
+```{r gibbs-faithful}
+K      <- 2
+sigma2 <- 100   # diffuse prior
+
+set.seed(731)
+t_gibbs <- system.time(
+  gibbs_fit <- gibbs_mixture(y, K = K, sigma2 = sigma2,
+                             n_iter = 10000, burn_in = 2000)
+)
+
+cat("Gibbs wall time:", round(t_gibbs["elapsed"], 3), "seconds\n")
+cat("Posterior mean of mu (sorted):", round(gibbs_fit$mu_mean, 3), "\n")
+cat("95% credible intervals:\n")
+print(round(gibbs_fit$mu_ci, 3))
+```
+
+## Gibbs Diagnostic Plots
+
+```{r gibbs-diagnostics, fig.height=8, fig.cap="Gibbs sampler diagnostics for K=2 mixture."}
+mu_df <- as.data.frame(gibbs_fit$mu_sorted)
+colnames(mu_df) <- paste0("mu_", seq_len(K))
+mu_df$iter <- seq_len(nrow(mu_df))
+
+# Trace plots
+p1 <- mu_df %>%
+  pivot_longer(-iter, names_to = "param", values_to = "value") %>%
+  ggplot(aes(iter, value, colour = param)) +
+  geom_line(alpha = 0.6) +
+  facet_wrap(~param, scales = "free_y", ncol = 1) +
+  labs(title = "Trace plots", x = "Iteration", y = expression(mu)) +
+  theme_bw() + theme(legend.position = "none")
+
+# Density plots
+p2 <- mu_df %>%
+  pivot_longer(-iter, names_to = "param", values_to = "value") %>%
+  ggplot(aes(value, fill = param)) +
+  geom_density(alpha = 0.5) +
+  facet_wrap(~param, scales = "free", ncol = 1) +
+  labs(title = "Posterior densities", x = expression(mu), y = "Density") +
+  theme_bw() + theme(legend.position = "none")
+
+p1 | p2
+```
+
+```{r gibbs-acf, fig.cap="Autocorrelation plots for Gibbs samples."}
+par(mfrow = c(1, K))
+for (k in seq_len(K)) {
+  acf(gibbs_fit$mu_sorted[, k],
+      main = bquote(ACF ~ mu[.(k)]), lag.max = 50)
+}
+par(mfrow = c(1, 1))
+```
+
+```{r gibbs-ess}
+ess_vals <- apply(gibbs_fit$mu_sorted, 2, effectiveSize)
+cat("Effective sample sizes (sorted mu):\n")
+print(round(ess_vals))
+```
+
+## Fit Multiple Chains and Assess Convergence
+
+```{r gibbs-chains, fig.cap="Density plots across four independent Gibbs chains."}
+set.seed(100)
+chains <- lapply(seq_len(4), function(chain_id) {
+  fit <- gibbs_mixture(y, K = K, sigma2 = sigma2,
+                       n_iter = 10000, burn_in = 2000)
+  df <- as.data.frame(fit$mu_sorted)
+  colnames(df) <- paste0("mu_", seq_len(K))
+  df$chain <- chain_id
+  df$iter  <- seq_len(nrow(df))
+  df
+})
+chains_df <- bind_rows(chains)
+
+chains_df %>%
+  pivot_longer(cols = starts_with("mu_"), names_to = "param", values_to = "value") %>%
+  ggplot(aes(value, fill = factor(chain))) +
+  geom_density(alpha = 0.4) +
+  facet_wrap(~param, scales = "free") +
+  labs(title = "Posterior densities across 4 chains",
+       x = expression(mu), y = "Density", fill = "Chain") +
+  theme_bw()
+```
+
+```{r gelman-rubin}
+# Gelman-Rubin statistic (requires coda)
+mcmc_list <- lapply(chains, function(df) {
+  mcmc(as.matrix(df[, paste0("mu_", seq_len(K))]))
+})
+gr <- gelman.diag(mcmc_list)
+cat("Gelman-Rubin R-hat statistic:\n")
+print(gr)
+```
+
+**Comment** : R-hat values near 1.0 indicate good mixing and convergence
+across all four chains. The trace plots show stable behaviour after burn-in, and the
+autocorrelation drops to near zero within a reasonable number of lags.
+
+## Fit CAVI (K = 2)
+
+```{r cavi-faithful}
+set.seed(731)
+t_cavi <- system.time(
+  cavi_fit <- cavi_mixture(y, K = K, sigma2 = sigma2, max_iter = 500)
+)
+
+cat("CAVI wall time:", round(t_cavi["elapsed"], 4), "seconds\n")
+cat("CAVI mean estimates (sorted):", round(cavi_fit$m, 3), "\n")
+```
+
+```{r cavi-elbo, fig.cap="ELBO convergence during CAVI optimisation."}
+data.frame(iter = seq_along(cavi_fit$elbo_trace),
+           elbo = cavi_fit$elbo_trace) %>%
+  ggplot(aes(iter, elbo)) +
+  geom_line(colour = "steelblue") +
+  labs(title = "CAVI ELBO trace", x = "Iteration", y = "ELBO") +
+  theme_bw()
+```
+
+## Comparison: Gibbs vs. CAVI
+
+```{r comparison-table}
+comp <- data.frame(
+  Method      = c("Gibbs (posterior mean)", "CAVI (variational mean)"),
+  mu_1        = c(gibbs_fit$mu_mean[1], cavi_fit$m[1]),
+  mu_2        = c(gibbs_fit$mu_mean[2], cavi_fit$m[2]),
+  Time_sec    = c(t_gibbs["elapsed"], t_cavi["elapsed"])
+)
+knitr::kable(comp, digits = 3,
+             caption = "Parameter estimates and computation times for K=2 mixture.")
+```
+
+CAVI is substantially faster because it replaces stochastic sampling with deterministic
+optimization.  The mean estimates agree closely; CAVI's slight discrepancy is expected
+because the mean-field approximation ignores posterior correlations.
+
+# Problem 4: Simulation Study
+
+```{r simulation-data}
+#source(here::here("analysis/aggregate_results.R"))
+```
+
+```{r sim-plots}
+knitr::include_graphics(here::here("analysis/bias_plot.png"))
+knitr::include_graphics(here::here("analysis/coverage_plot.png"))
+```
+
+Both the Gibbs sampler and CAVI produced nearly unbiased estimates of $\hat{\mu}$ across all four components and sample sizes. At n=100, the Monte Carlo standard error bars are wide, reflecting high variability in small samples, and a slight negative bias is visible at n=1000, likely due to prior shrinkage pulling estimates toward zero — an effect that diminishes as n grows. By n=10000, both methods achieve bias close to zero with very tight error bars, and their estimates are nearly indistinguishable from each other.
+
+In terms of coverage, both Gibbs and CAVI achieve close to nominal 95% coverage across all components and sample sizes, with points hovering near the dashed reference line throughout. This suggests that despite CAVI's mean-field approximation, the variational posterior intervals are still well-calibrated in this particular Gaussian mixture setting. Both methods maintain stable coverage as n increases, with only minor fluctuations around 95%, indicating that neither method systematically over- or under-covers the true parameter values.
